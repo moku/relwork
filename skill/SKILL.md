@@ -31,7 +31,7 @@ description: 시드 논문 1~3편에서 출발해 인용 그래프(레퍼런스�
 4. **관점(facet) 생성** — `$R facets <run>` → `facets.yaml` (F1.. 이름·우선순위 high/medium/low).
    **사람 게이트**: 관점 목록과 우선순위를 사용자에게 보여주고 고칠 것 받는다(low 는 확장 안 함).
 5. **크롤** — 백그라운드로 실행하고 Monitor 로 종료를 기다린다(sleep 폴링 금지):
-   `$R crawl <run> --depth N > ~/relwork/runs/<run>/crawl.log 2>&1` (출처 기본 S2, 첫 노드 전에 S2 가 약 4분 계속 실패하면 키가 있을 때 OpenAlex 로 자동 전환, `--source` 를 주면 고정. `--source openalex` 는 S2 가 오래 막힐 때 — 커버리지 약함, 키 `RELWORK_OPENALEX_API_KEY`)가 좌우).
+   `$R crawl <run> --depth N > ~/relwork/runs/<run>/crawl.log 2>&1` (출처 기본 S2, 첫 노드 전에 S2 가 약 4분 계속 실패하면 키가 있을 때 OpenAlex 로 자동 전환, `--source` 를 주면 고정. `--source openalex` 는 S2 가 오래 막힐 때 — 커버리지 약함, 키 `RELWORK_OPENALEX_API_KEY`). 속도는 S2 호출(키 없으면 429 재시도)이 좌우.
    라운드마다 `report.md` 가 덮어써지므로 중간 결과 공유 가능. 한 번에 6라운드까지만 돌므로, 마지막 라운드에 새 노드가 많이 남았으면 같은 명령을 다시 실행해 이어간다.
    pgrep 로 볼 땐 `pgrep -f "[.]venv/bin/relwork crawl"` (자기 쉘 매칭 방지).
 6. **보강** — `$R enrich <run>` (학회·연도: 로컬 논문 DB(선택) → S2 venue → arXiv / 기관: PDF 첫 2쪽 → 로컬 LLM).
@@ -39,6 +39,10 @@ description: 시드 논문 1~3편에서 출발해 인용 그래프(레퍼런스�
    `graph.png`(네트워크)·`graph_tree.png`(계보).
 8. **보고** — `report.md` 핵심(직접 경쟁 등급 3, 허브=맵 안 피인용 상위, 회수율, 놓친 논문과 이유)을 개조식으로 요약하고
    `graph.png`·`graph.html` 첨부.
+   끝에 한 줄: 「성능표 필요하면 말해달라 (대상 N편, 예상 M분)」 — N = 등급3 수(적으면 등급2+3), M ≈ N×0.6분.
+9. **성능표 (요청 시에만)** — `$R perf <run> [--grades 3|2,3] [--limit N]` → 전문 PDF 에서 표 격자 추출(로컬 LLM 단독),
+   `perf/rows.csv`(숫자 1개=1줄) + `perf.md`(데이터셋·지표·분할별 순위표, 2편 이상 보고한 조합만). 편별 캐시라 재실행은 새 논문만.
+   자동 추출이라 원문 확인 필요 — 보고 시 측정/인용 구분과 함께 그렇게 적는다. 관련연구 분석에 자동으로 붙이지 않는다(느림).
 
 재실행: 같은 run 에서 `crawl` 을 다시 부르면 캐시(s2.sqlite·graph.sqlite)를 이어 쓴다. 관점을 크게 바꿨으면
 기존 `graph.sqlite` 를 다른 이름으로 옮기고 새로 돌린다(삭제 전 사용자 확인).

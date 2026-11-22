@@ -1,11 +1,12 @@
 """Command-line entry point.
 
-    relwork new <run> --seed <arxiv id|url|title> [--seed ...]
+    relwork new <run> --seed <arxiv id|url|title|path to .docx/.pdf draft> [--seed ...]
     relwork seed <run>      # stage 1: read seeds -> seeds.yaml
     relwork facets <run>    # stage 2: seeds + context.md -> facets.yaml (human edits it)
     relwork crawl <run> [--depth 2]  # stage 3: citation-graph exploration -> report.md
     relwork enrich <run>    # venue/year + affiliations for accepted papers
     relwork export <run>    # accepted subgraph -> nodes.csv, edges.csv, graph.mmd, graph.html
+    relwork perf <run> [--grades 3] [--limit N] [--force]  # full-text performance leaderboard
 
 context.md is free-form: research goal, idea, papers found so far, decisions, open
 questions, low-interest areas. It steers facet design and later judgements.
@@ -23,8 +24,10 @@ from loguru import logger
 
 from relwork.enrich import enrich
 from relwork.export import export
-from relwork.graph import crawl
+from relwork.graph import Graph, crawl, write_report
+from relwork.models import FacetSet
 from relwork.llm import LLM
+from relwork.perf import run_perf
 from relwork.seed import build_facets, build_seed
 
 RUNS_DIR = Path(__file__).resolve().parent.parent / "runs"
@@ -126,6 +129,11 @@ def main() -> None:
     p_crawl.add_argument("--depth", type=int, default=2)
     p_crawl.add_argument("--source", choices=["s2", "openalex"], default="",
                          help="citation source for a new graph (default s2; an existing graph keeps its own)")
+    p_perf = sub.add_parser("perf")
+    p_perf.add_argument("run")
+    p_perf.add_argument("--grades", default="3")
+    p_perf.add_argument("--limit", type=int)
+    p_perf.add_argument("--force", action="store_true")
     args = parser.parse_args()
     if args.cmd == "new":
         cmd_new(args.run, args.seed)
@@ -137,6 +145,12 @@ def main() -> None:
         LLM()  # loads .env into os.environ
         asyncio.run(enrich(RUNS_DIR / args.run))
     elif args.cmd == "export":
+        run_dir = RUNS_DIR / args.run
+        if (run_dir / "graph.sqlite").exists() and (run_dir / "facets.yaml").exists():
+            # enrich runs after crawl, so the report is rewritten here to pick up its metadata.
+            facets = FacetSet.model_validate(yaml.safe_load((run_dir / "facets.yaml").read_text()))
+            context = (run_dir / "context.md").read_text() if (run_dir / "context.md").exists() else ""
+            write_report(run_dir, Graph(run_dir / "graph.sqlite"), facets, context)
         for path in export(RUNS_DIR / args.run).values():
             logger.info("wrote {}", path)
         render_images(RUNS_DIR / args.run)
@@ -144,6 +158,16 @@ def main() -> None:
         LLM()  # loads .env into os.environ
         asyncio.run(crawl(RUNS_DIR / args.run, args.depth, os.environ.get("RELWORK_S2_API_KEY", ""),
                           os.environ.get("RELWORK_OPENALEX_API_KEY", ""), args.source))
+    elif args.cmd == "perf":
+        try:
+            grades = tuple(int(grade.strip()) for grade in args.grades.split(","))
+        except ValueError:
+            parser.error("--grades must be comma-separated integers")
+        if not grades or any(grade not in (2, 3) for grade in grades):
+            parser.error("--grades must contain 2 and/or 3")
+        if args.limit is not None and args.limit < 0:
+            parser.error("--limit must be nonnegative")
+        asyncio.run(run_perf(RUNS_DIR / args.run, grades, args.limit, args.force))
 
 
 if __name__ == "__main__":

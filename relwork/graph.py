@@ -15,6 +15,7 @@ still has its most recent work mapped.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import sqlite3
@@ -34,9 +35,12 @@ from relwork.scholar import HttpCache, norm_title
 
 S2 = "https://api.semanticscholar.org/graph/v1"
 NODE_FIELDS = "paperId,title,abstract,publicationDate,year,venue,externalIds,citationCount"
+BIB_FIELDS = "title,authors,venue,journal,year,publicationDate,externalIds,url,openAccessPdf"
 EDGE_FIELDS = "contexts,intents,isInfluential," + NODE_FIELDS
 TRIAGE_BATCH = 25
 JUDGE_BATCH = 6
+JUDGE_EFFORT = "xhigh"
+JUDGE_MAX_TOKENS = 48000  # thinking trace + JSON; bench max was ~16.5k
 LLM_CONCURRENCY = 4
 EXPAND_PER_ROUND = 10
 MAX_ROUNDS = 6
@@ -95,7 +99,10 @@ class S2Client:
             if resp is not None and resp.status_code == 200:
                 self._cache.put(url, resp.text)
                 return resp.json()
-            if resp is not None and resp.status_code == 404:
+            if resp is not None and resp.status_code in (400, 404):
+                # 400 = S2 rejects the query itself (e.g. odd ligatures in a title); retrying cannot help.
+                if resp.status_code == 400:
+                    logger.info("s2 400 on {} — treated as no match", path)
                 self._cache.put(url, "")
                 return None
             status = resp.status_code if resp is not None else "transport"
@@ -113,6 +120,9 @@ class S2Client:
 
     async def paper(self, pid: str) -> dict[str, Any] | None:
         return await self._get(f"/paper/{pid}", {"fields": NODE_FIELDS})
+
+    async def bib(self, pid: str) -> dict[str, Any] | None:
+        return await self._get(f"/paper/{pid}", {"fields": BIB_FIELDS})
 
     async def by_arxiv(self, arxiv_id: str) -> dict[str, Any] | None:
         return await self.paper(f"arXiv:{arxiv_id}")
@@ -251,7 +261,8 @@ def _block(i: int, n: dict[str, Any], contexts: list[str], abstract_chars: int) 
 
 
 async def _batched(llm: LLM, system: str, head: str, items: list[dict[str, Any]], graph: Graph,
-                   schema: type, batch: int, chars: int, max_tokens: int) -> list[tuple[dict[str, Any], Any]]:
+                   schema: type, batch: int, chars: int, max_tokens: int, *, thinking: bool = False,
+                   reasoning_effort: str | None = None) -> list[tuple[dict[str, Any], Any]]:
     sem = asyncio.Semaphore(LLM_CONCURRENCY)
 
     async def one(chunk: list[dict[str, Any]]) -> list[tuple[dict[str, Any], Any]]:
@@ -260,7 +271,8 @@ async def _batched(llm: LLM, system: str, head: str, items: list[dict[str, Any]]
         )
         async with sem:
             try:
-                res = await llm.structured(system, user, schema, max_tokens=max_tokens)
+                res = await llm.structured(system, user, schema, thinking=thinking,
+                                           reasoning_effort=reasoning_effort, max_tokens=max_tokens)
             except RuntimeError as exc:
                 logger.warning("llm batch failed: {}", exc)
                 return []
@@ -293,8 +305,9 @@ async def _expand(s2: S2Client | OpenAlexClient, graph: Graph, node: dict[str, A
 
 
 async def _backfill_seed_refs(
-    s2: S2Client | OpenAlexClient, graph: Graph, seed: dict[str, Any], refs: list[dict[str, Any]]
-) -> None:
+    s2: S2Client | OpenAlexClient, graph: Graph, seed: dict[str, Any], refs: list[dict[str, Any]],
+    local: bool = False,
+) -> list[dict[str, Any]]:
     """Add seed references Semantic Scholar failed to link, from the seed's own bibliography."""
     linked = {
         r[0] for r in graph.db.execute(
@@ -302,18 +315,33 @@ async def _backfill_seed_refs(
         )
     }
     added = 0
+    unmatched: list[dict[str, Any]] = []
     for ref in refs:
-        if norm_title(ref["title"]) in linked:
+        title = norm_title(ref["title"])
+        if title in linked:
             continue
-        node = await s2.match_title(ref["title"])
-        if not node or norm_title(node["title"]) != norm_title(ref["title"]):
-            logger.info("seed ref not in S2: {}", ref["title"][:60])
+        if local and ref.get("doi") and isinstance(s2, S2Client):
+            node = await s2.paper(f"DOI:{ref['doi']}")
+        elif local and ref.get("arxiv_id"):
+            node = await s2.by_arxiv(ref["arxiv_id"])
+        else:
+            node = await s2.match_title(ref["title"])
+        matched = norm_title(node.get("title") or "") if node else ""
+        title_tokens, matched_tokens = set(title.split()), set(matched.split())
+        union = title_tokens | matched_tokens
+        similar = bool(local and union and len(title_tokens & matched_tokens) / len(union) >= 0.85)
+        if not node or not node.get("paperId") or not title or (title != matched and not similar):
+            logger.info("seed ref not in citation graph: {} {}", ref.get("label", ""), ref["title"])
+            if local:
+                unmatched.append({k: ref.get(k) for k in ("label", "title", "authors", "year", "venue")})
             continue
         graph.upsert_node(node, seed["depth"] + 1)
         graph.add_edge(seed["pid"], node["paperId"], {"contexts": [], "intents": [], "influential": False})
+        linked.add(title)
         added += 1
     graph.db.commit()
     logger.info("backfilled {} seed references from the bibliography", added)
+    return unmatched
 
 
 def _source(run_dir: Path, graph: Graph, requested: str, s2_key: str,
@@ -350,9 +378,18 @@ async def _fall_back_if_s2_down(
         return client
     if graph.db.execute("SELECT 1 FROM nodes LIMIT 1").fetchone():
         return client
+    arxiv_id = next((s["meta"].get("arxiv_id") for s in seeds if s["meta"].get("arxiv_id")), "")
+    title = next((r.get("title") for s in seeds for r in s.get("references", []) if r.get("title")), "")
+    if not arxiv_id and not title:
+        return client
     client.max_attempts = S2_PROBE_ATTEMPTS
-    await client.by_arxiv(seeds[0]["meta"]["arxiv_id"])
-    client.max_attempts = S2Client.max_attempts
+    try:
+        if arxiv_id:
+            await client.by_arxiv(arxiv_id)
+        else:
+            await client.match_title(title)
+    finally:
+        client.max_attempts = S2Client.max_attempts
     if not client.gave_up:
         return client
     logger.warning("s2 unavailable after {} attempts; starting this graph on openalex", S2_PROBE_ATTEMPTS)
@@ -376,16 +413,30 @@ async def crawl(run_dir: Path, max_depth: int, s2_key: str, openalex_key: str = 
     valid = {f.id for f in facets.facets}
     brief = _facet_brief(facets)
     try:
+        unmatched: list[dict[str, Any]] = []
+        has_local = False
         for s in seeds:
-            node = await s2.by_arxiv(s["meta"]["arxiv_id"])
-            if node is None:
-                raise RuntimeError(f"seed not in the citation source: {s['meta']['arxiv_id']}")
+            meta = s["meta"]
+            local = not meta.get("arxiv_id") and bool(meta.get("local_path"))
+            if local:
+                has_local = True
+                node = {"paperId": "local:" + hashlib.sha1(meta["title"].encode()).hexdigest()[:12],
+                        "title": meta["title"], "abstract": meta["abstract"],
+                        "publicationDate": meta["published"], "venue": "draft",
+                        "externalIds": {}, "citationCount": 0}
+            else:
+                node = await s2.by_arxiv(meta["arxiv_id"])
+                if node is None:
+                    raise RuntimeError(f"seed not in the citation source: {meta['arxiv_id']}")
             graph.upsert_node(node, 0, is_seed=True)
             graph.db.commit()
             seed = graph.nodes_where("WHERE pid=?", (node["paperId"],))[0]
-            for direction in ("references", "citations"):
-                await _expand(s2, graph, seed, direction, max_depth)
-            await _backfill_seed_refs(s2, graph, seed, s["references"])
+            if not local:
+                for direction in ("references", "citations"):
+                    await _expand(s2, graph, seed, direction, max_depth)
+            unmatched.extend(await _backfill_seed_refs(s2, graph, seed, s["references"], local=local))
+        if has_local:
+            (run_dir / "unmatched_refs.yaml").write_text(yaml.safe_dump(unmatched, allow_unicode=True, sort_keys=False))
 
         for rnd in range(1, MAX_ROUNDS + 1):
             pending = graph.nodes_where(
@@ -405,8 +456,10 @@ async def crawl(run_dir: Path, max_depth: int, s2_key: str, openalex_key: str = 
             logger.info("round {}: judge {}", rnd, len(to_judge))
             head = f"FACETS:\n{brief}\n\nRESEARCH CONTEXT:\n{context}\n\nPAPERS:\n"
             accepted = 0
+            # Relevance judging runs with thinking at xhigh (on a labelled judge set, agreement rose 0.77 -> 0.92).
             for n, it in await _batched(llm, JUDGE_SYSTEM, head, to_judge, graph, JudgeResult,
-                                        JUDGE_BATCH, 3000, 6000):
+                                        JUDGE_BATCH, 3000, JUDGE_MAX_TOKENS, thinking=True,
+                                        reasoning_effort=JUDGE_EFFORT):
                 facet = it.facet if it.facet in valid else "none"
                 grade = max(0, min(3, int(it.grade))) if facet != "none" else 0
                 graph.db.execute(
@@ -457,14 +510,23 @@ def _bands(today: date) -> list[tuple[str, str, str]]:
     ]
 
 
+def format_authors(authors: list[str], limit: int = 3) -> str:
+    return ", ".join(authors[:limit]) + (f" 외 {len(authors) - limit}명" if len(authors) > limit else "")
+
+
 def write_report(run_dir: Path, graph: Graph, facets: FacetSet, context: str) -> None:
     q = graph.db.execute
     n_nodes = q("SELECT COUNT(*) FROM nodes").fetchone()[0]
     n_pass = q("SELECT COUNT(*) FROM triage WHERE facet!='none'").fetchone()[0]
     n_tri = q("SELECT COUNT(*) FROM triage").fetchone()[0]
+    columns = {r[1] for r in q("PRAGMA table_info(paper_meta)")}
+    joined = "LEFT JOIN paper_meta m ON m.pid=n.pid" if columns else ""
+    extras = ",".join(f"m.{name}" if name in columns else "NULL"
+                      for name in ("authors", "venue", "year", "url"))
     rows = q(
-        "SELECT n.title,n.pub_date,n.venue,n.arxiv_id,n.depth,j.facet,j.relation,j.grade,j.reason,j.contrast,n.pid "
-        "FROM judgments j JOIN nodes n ON n.pid=j.pid WHERE j.grade>=2 ORDER BY j.grade DESC, n.pub_date DESC"
+        "SELECT n.title,n.pub_date,n.venue,n.arxiv_id,n.depth,j.facet,j.relation,j.grade,j.reason,j.contrast,n.pid,"
+        + extras + " FROM judgments j JOIN nodes n ON n.pid=j.pid " + joined
+        + " WHERE j.grade>=2 ORDER BY j.grade DESC, n.pub_date DESC"
     ).fetchall()
     lines = [
         "# 관련연구 맵 — 인용 그래프 탐색 결과", "",
@@ -489,11 +551,14 @@ def write_report(run_dir: Path, graph: Graph, facets: FacetSet, context: str) ->
             if not frows:
                 continue
             lines += [f"### {f.id} {f.name} [{f.priority}]", "",
-                      "| 등급 | 논문 | 날짜 | 홉 | 그래프 연결 | 판단 이유 | 우리 아이디어와 차이 |",
-                      "|---|---|---|---|---|---|---|"]
-            for title, pub, venue, aid, depth, _, rel, grade, reason, contrast, pid in frows:
-                link = f"[{title}](https://arxiv.org/abs/{aid})" if aid else title
-                lines.append(f"| {grade} | {cell(link)} | {pub} | {depth} | {cell(how(pid))} | "
+                      "| 등급 | 논문 | 저자 | 학회·저널 | 연도 | 홉 | 그래프 연결 | 판단 이유 | 우리 아이디어와 차이 |",
+                      "|---|---|---|---|---|---|---|---|---|"]
+            for title, pub, node_venue, aid, depth, _, rel, grade, reason, contrast, pid, authors, venue, year, url in frows:
+                link_url = url or (f"https://arxiv.org/abs/{aid}" if aid else "")
+                link = f"[{title}]({link_url})" if link_url else title
+                author_line = format_authors(json.loads(authors), 3) if authors else ""
+                lines.append(f"| {grade} | {cell(link)} | {cell(author_line)} | {cell(venue or node_venue)} | "
+                             f"{year or (pub or '')[:4]} | {depth} | {cell(how(pid))} | "
                              f"{cell(reason)} | {cell(contrast)} |")
             lines.append("")
 
@@ -514,5 +579,12 @@ def write_report(run_dir: Path, graph: Graph, facets: FacetSet, context: str) ->
             label = f"{name[:40]} ({aid})"
             lines.append(f"| {cell(label)} | {'O' if r else 'X'} | {r[0] if r else '-'} | "
                          f"{r[1] if r and r[1] is not None else '-'} |")
+    unmatched_path = run_dir / "unmatched_refs.yaml"
+    if unmatched_path.exists():
+        lines += ["", "## 시드 참고문헌 중 인용 그래프에 없는 것", ""]
+        for ref in yaml.safe_load(unmatched_path.read_text()) or []:
+            detail = ", ".join(str(ref[k]) for k in ("authors", "year", "venue") if ref.get(k))
+            lines.append(f"- {ref.get('label') or '?'}: {ref.get('title') or ''}"
+                         + (f" — {detail}" if detail else ""))
     (run_dir / "report.md").write_text("\n".join(lines) + "\n")
     logger.info("wrote {}", run_dir / "report.md")

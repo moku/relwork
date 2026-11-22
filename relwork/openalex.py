@@ -20,11 +20,12 @@ from typing import Any
 import httpx
 from loguru import logger
 
-from relwork.scholar import HttpCache, norm_title
+from relwork.scholar import HttpCache, norm_title, title_matches
 
 OA = "https://api.openalex.org"
 SELECT = "id,title,abstract_inverted_index,publication_date,publication_year,primary_location,locations,ids,cited_by_count"
 MAX_CITATIONS = 1000
+BIB_SELECT = "id,title,authorships,primary_location,locations,publication_year,publication_date,ids,best_oa_location"
 _ARXIV_RE = re.compile(r"arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5})|10\.48550/arxiv\.(\d{4}\.\d{4,5})", re.I)
 
 
@@ -132,6 +133,50 @@ class OpenAlexClient:
     async def paper(self, pid: str) -> dict[str, Any] | None:
         work = await self._get(f"/works/{pid}", {"select": SELECT})
         return to_node(work) if work else None
+
+    @staticmethod
+    def _bib_work(work: dict[str, Any]) -> dict[str, Any]:
+        doi = ((work.get("ids") or {}).get("doi") or "").removeprefix("https://doi.org/")
+        arxiv = _arxiv_id(work)
+        pdf = ((work.get("best_oa_location") or {}).get("pdf_url") or "")
+        location = work.get("primary_location") or {}
+        affiliations: list[str] = []
+        for authorship in work.get("authorships") or []:
+            names = [i.get("display_name") for i in authorship.get("institutions") or [] if i.get("display_name")]
+            if not names:
+                names = authorship.get("raw_affiliation_strings") or []
+            for name in names:
+                if name and name not in affiliations:
+                    affiliations.append(name)
+        return {
+            "title": work.get("title") or "",
+            "authors": [{"name": (a.get("author") or {}).get("display_name") or ""}
+                        for a in work.get("authorships") or []],
+            "venue": ((location.get("source") or {}).get("display_name") or ""),
+            "year": work.get("publication_year"),
+            "publicationDate": work.get("publication_date") or "",
+            "externalIds": {"DOI": doi, "ArXiv": arxiv},
+            "url": (work.get("ids") or {}).get("doi") or location.get("landing_page_url") or work.get("id") or "",
+            "openAccessPdf": {"url": pdf} if pdf else None,
+            "affiliations": affiliations[:8],
+        }
+
+    async def bib(self, pid: str) -> dict[str, Any] | None:
+        work = await self._get(f"/works/{pid}", {"select": BIB_SELECT})
+        return self._bib_work(work) if work else None
+
+    async def bib_by_arxiv(self, arxiv_id: str) -> dict[str, Any] | None:
+        work = await self._get(f"/works/doi:10.48550/arXiv.{arxiv_id}", {"select": BIB_SELECT})
+        return self._bib_work(work) if work else None
+
+    async def bib_by_title(self, title: str) -> dict[str, Any] | None:
+        clean = re.sub(r"[^A-Za-z0-9 ]+", " ", title)
+        data = await self._get("/works", {"filter": f"title.search:{clean}",
+                                          "select": BIB_SELECT, "per-page": 5})
+        for work in (data or {}).get("results") or []:
+            if title_matches(title, work.get("title") or ""):
+                return self._bib_work(work)
+        return None
 
     async def match_title(self, title: str) -> dict[str, Any] | None:
         clean = re.sub(r"[^A-Za-z0-9 ]+", " ", title)

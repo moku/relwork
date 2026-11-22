@@ -6,9 +6,10 @@ A local LLM reads the candidates against your own research context and keeps onl
 - **Citation graph only.** Candidates come from references and citing papers, never keyword or embedding search.
 - **Your context steers it.** A free-form `context.md` (goal, idea, papers already found, low-interest areas) drives every judgment.
 - **Recent papers first.** You can stop mid-crawl and still have the newest results.
-- **Local judgment.** All triage and grading runs on your own OpenAI-compatible endpoint.
+- **Local judgment.** All triage and grading runs on your own OpenAI-compatible endpoint. Sampling defaults follow the Qwen3 model card and judging asks for `reasoning_effort: xhigh` thinking (`relwork/llm.py`, `relwork/graph.py`); adjust these for another model.
 
 Output: `report.md`, `nodes.csv` / `edges.csv`, an interactive `graph.html`, and optional PNGs.
+On request, `perf` also builds a per-dataset performance leaderboard from the papers' full text.
 
 > Generated summaries and reports are currently written in **Korean**, because the prompts ask for it.
 
@@ -28,17 +29,32 @@ cp .env.example .env   # set RELWORK_LLM_BASE_URL and one citation-source key
 
 ```bash
 R=.venv/bin/relwork
-$R new my-run --seed 2305.10601        # arXiv id, URL, or title; repeat --seed up to 3 times
+$R new my-run --seed 2305.10601        # arXiv id, URL, title, or a local .docx/.pdf draft; up to 3 seeds
 $EDITOR runs/my-run/context.md         # your research context (recommended)
 $R seed my-run                         # read seeds -> seeds.yaml
 $R facets my-run                       # propose facets -> facets.yaml; review and edit priorities
 $R crawl my-run --depth 2              # explore the citation graph -> report.md
                                        # --source s2|openalex fixes the source, with no automatic switch
-$R enrich my-run                       # add venue, year and affiliations
-$R export my-run                       # nodes.csv, edges.csv, graph.mmd, graph.html
+$R enrich my-run                       # authors, venue, year, DOI, open-access PDF, affiliations
+$R export my-run                       # nodes.csv, edges.csv, graph.mmd, graph.html (report refreshed)
+$R perf my-run --grades 3              # optional: performance leaderboard -> perf.md, perf/rows.csv
 ```
 
 Run `crawl` again with the same run to resume from its cache. List already-known papers in `context.md` with their arXiv ids so the report can compute recall.
+
+A local draft as a seed is read only on your machine: its text goes to your own LLM endpoint, and only its references (DOI, arXiv id or title) are looked up in the citation sources; the draft itself is never sent there.
+
+## Performance leaderboard (`perf`)
+
+`relwork perf <run> [--grades 3|2,3] [--limit N] [--force]` downloads the full text of the seeds and of papers with the given grades (arXiv first, then the open-access PDF found by `enrich`), and asks the LLM to reproduce every results table as a grid (column headers once, one value list per row). Code then expands each grid into one row per number.
+
+- `perf/rows.csv`: one number per line with method, dataset, metric, split, condition, whether it is the paper's own measurement or a cited one, and whether the value was found in the source text.
+- `perf.md`: per (dataset, metric, split) tables, only where at least two papers report it, best value per paper. Fractions and percentages are put on one scale, common name variants are merged (e.g. "CUHK Avenue" / "Avenue", "Frame-level AUC" / "AUC").
+- Each paper is cached under `perf/papers/`, so a rerun only extracts new papers. `PERF_CONCURRENCY` (default 8) sets parallel LLM calls.
+- **Values are machine-extracted: check the source before citing them.** The leaderboard does not separate supervision settings (unsupervised, weakly supervised, oracle), and surveys contribute cited numbers.
+- Paywalled papers without an open-access PDF are listed as having no full text.
+
+On a 12-paper sample checked against the PDFs by a separate grading model, this extracted 94% of the key results with 93% row precision, at about 35 s per paper on one GPU with 8 parallel calls.
 
 ## How it decides
 
@@ -57,14 +73,14 @@ The skill assumes the repo lives at `~/relwork`.
 
 ## Data sources
 
-Semantic Scholar (default), OpenAlex, and arXiv. Please follow their terms and rate limits.
+Semantic Scholar (default), OpenAlex, Crossref and arXiv, plus open-access PDFs from publishers for `perf`. Please follow their terms and rate limits.
 
 ## Language
 
 Output and prompts default to **Korean**. To use another language, change these (or ask your coding agent to):
 
 - `relwork/seed.py`: the prompt lines that set the output language for seed analysis
-- `relwork/export.py`, `relwork/graph.py`: report labels and section titles
+- `relwork/export.py`, `relwork/graph.py`, `relwork/perf.py`: report and leaderboard labels and section titles
 - `relwork/cli.py`: the research context template
 - `skill/SKILL.md`: skill description, trigger phrases and instructions
 

@@ -53,6 +53,16 @@ def norm_title(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
 
 
+def title_matches(expected: str, found: str) -> bool:
+    left, right = norm_title(expected), norm_title(found)
+    if not left or not right:
+        return False
+    if left == right:
+        return True
+    a, b = set(left.split()), set(right.split())
+    return len(a & b) / len(a | b) >= 0.9
+
+
 def paper_key(arxiv_id: str, title: str) -> str:
     return f"arxiv:{arxiv_id}" if arxiv_id else f"title:{norm_title(title)[:120]}"
 

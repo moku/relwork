@@ -15,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from relwork.graph import Graph
+from relwork.graph import Graph, format_authors
 from relwork.models import FacetSet
 
 PALETTE = ["#d1495b", "#edae49", "#00798c", "#30638e", "#66a182", "#8d6a9f", "#7a7a7a", "#c26a3d"]
@@ -37,22 +37,25 @@ def _wrap(text: str, width: int = 34) -> list[str]:
     return lines + ([cur] if cur else [])
 
 
-def _meta(g: Graph) -> dict[str, tuple[str, int | None, list[str]]]:
+def _meta(g: Graph) -> dict[str, tuple[str, int | None, list[str], list[str], str, str]]:
     try:
-        rows = g.db.execute("SELECT pid, venue, year, affiliations FROM paper_meta").fetchall()
+        columns = {r[1] for r in g.db.execute("PRAGMA table_info(paper_meta)")}
+        extras = ",".join(name if name in columns else "NULL" for name in ("authors", "doi", "url"))
+        rows = g.db.execute(f"SELECT pid, venue, year, affiliations, {extras} FROM paper_meta").fetchall()
     except Exception:  # noqa: BLE001 - enrich not run yet
         return {}
-    return {pid: (venue, year, json.loads(affs)) for pid, venue, year, affs in rows}
+    return {pid: (venue, year, json.loads(affs or "[]"), json.loads(authors or "[]"), doi or "", url or "")
+            for pid, venue, year, affs, authors, doi, url in rows}
 
 
-def _venue_line(meta: tuple[str, int | None, list[str]] | None, pub: str) -> str:
+def _venue_line(meta: tuple | None, pub: str) -> str:
     if not meta:
         return (pub or "")[:7]
-    venue, year, _ = meta
+    venue, year = meta[:2]
     return f"{venue} {year or (pub or '')[:4]}".strip()
 
 
-def _affil_line(meta: tuple[str, int | None, list[str]] | None, n: int = 3) -> str:
+def _affil_line(meta: tuple | None, n: int = 3) -> str:
     affs = meta[2] if meta else []
     return ", ".join(affs[:n]) + (f" 외 {len(affs) - n}" if len(affs) > n else "")
 
@@ -99,13 +102,14 @@ def export(run_dir: Path) -> dict[str, Path]:
     with out["nodes"].open("w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["id", "title", "date", "venue", "affiliations", "arxiv", "hop", "facet", "facet_name",
-                    "grade", "relation", "reason"])
+                    "grade", "relation", "reason", "authors", "doi", "url"])
         for pid, t, pub, venue, aid, depth, seed, facet, grade, rel, reason in nodes:
             m = meta.get(pid)
             w.writerow([ids[pid], t, pub, _venue_line(m, pub), "; ".join(m[2]) if m else "", aid, depth,
                         "SEED" if seed else facet,
                         "시드" if seed else fname.get(facet, ""), grade if grade is not None else "",
-                        rel or "", reason or ""])
+                        rel or "", reason or "", "; ".join(m[3]) if m else "",
+                        m[4] if m else "", m[5] if m else ""])
     with out["edges"].open("w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["from", "to", "from_title", "to_title", "influential", "tree_edge", "context"])
@@ -152,6 +156,7 @@ def export(run_dir: Path) -> dict[str, Path]:
             "id": ids[pid], "label": "\n".join(label_lines), "title": t, "date": pub or "",
             "short": f"{_short(t)}\n{_venue_line(m, pub)}",
             "venue": _venue_line(m, pub), "affs": ", ".join(m[2]) if m else "",
+            "authors": format_authors(m[3], 6) if m else "", "url": m[5] if m else "",
             "arxiv": aid or "", "hop": depth, "facet": "SEED" if seed else facet,
             "facetName": "시드" if seed else fname.get(facet, ""), "grade": grade or 0,
             "relation": rel or "", "reason": reason or "",
@@ -234,13 +239,14 @@ function show(view) {
 document.querySelectorAll('input[name=view]').forEach(r => r.onchange = e => show(e.target.value));
 show('net');
 const side = document.getElementById('side');
-const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 cy.on('tap', 'node', e => {
   const d = e.target.data();
+  const link = d.url || (d.arxiv ? `https://arxiv.org/abs/${d.arxiv}` : '');
   cy.elements().addClass('dim'); e.target.closedNeighborhood().removeClass('dim');
-  side.innerHTML = `<h3>${esc(d.title)}</h3><p>${esc(d.venue)} · ${esc(d.date)} · ${d.hop}홉</p><p>${esc(d.affs)}</p><p>맵 안에서 이 논문을 인용한 논문: ${d.citedBy}편</p>
+  side.innerHTML = `<h3>${esc(d.title)}</h3><p>${esc(d.authors)}</p><p>${esc(d.venue)} · ${esc(d.date)} · ${d.hop}홉</p><p>${esc(d.affs)}</p><p>맵 안에서 이 논문을 인용한 논문: ${d.citedBy}편</p>
     <p><b>${esc(d.facet)}</b> ${esc(d.facetName)} · 등급 ${d.grade} · ${esc(d.relation)}</p><p>${esc(d.reason)}</p>
-    ${d.arxiv ? `<p><a href="https://arxiv.org/abs/${d.arxiv}" target="_blank">arXiv ${d.arxiv}</a></p>` : ''}`;
+    ${(link.startsWith('https://') || link.startsWith('http://')) ? `<p><a href="${esc(link)}" target="_blank" rel="noopener noreferrer">논문 링크</a></p>` : ''}`;
 });
 cy.on('tap', 'edge', e => {
   const d = e.target.data();

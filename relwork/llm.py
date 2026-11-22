@@ -17,6 +17,19 @@ from pydantic import BaseModel, ValidationError
 
 T = TypeVar("T", bound=BaseModel)
 
+# Sampling follows the Qwen3 model card, the model relwork was tuned with; adjust these
+# for another model. Thinking calls use the thinking profile; non-thinking
+# structured calls use the instruct profile with the presence penalty turned off,
+# because repeated JSON field names get suppressed by it.
+_THINKING_SAMPLING: dict[str, float | int] = {
+    "temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0,
+    "presence_penalty": 0.0, "repetition_penalty": 1.0,
+}
+_STRUCTURED_SAMPLING: dict[str, float | int] = {
+    "temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0,
+    "presence_penalty": 0.0, "repetition_penalty": 1.0,
+}
+
 _ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 
 
@@ -52,6 +65,7 @@ class LLM:
         schema: type[T],
         *,
         thinking: bool = False,
+        reasoning_effort: str | None = None,
         max_tokens: int = 16000,
         retries: int = 2,
     ) -> T:
@@ -62,7 +76,7 @@ class LLM:
                 {"role": "user", "content": user},
             ],
             "max_tokens": max_tokens,
-            "temperature": 0.2,
+            **(_THINKING_SAMPLING if thinking else _STRUCTURED_SAMPLING),
             "response_format": {
                 "type": "json_schema",
                 "json_schema": {
@@ -70,7 +84,10 @@ class LLM:
                     "schema": schema.model_json_schema(),
                 },
             },
-            "chat_template_kwargs": {"enable_thinking": thinking},
+            "chat_template_kwargs": {
+                "enable_thinking": thinking,
+                **({"reasoning_effort": reasoning_effort} if reasoning_effort else {}),
+            },
         }
         last_error: Exception | None = None
         for attempt in range(retries + 1):

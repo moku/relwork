@@ -9,7 +9,7 @@ from loguru import logger
 
 from relwork.llm import LLM
 from relwork.models import FacetSet, ReferenceList, SeedProfile
-from relwork.sources import SeedMeta, fetch_pdf_text, http_client, resolve_seed, split_references
+from relwork.sources import SeedMeta, fetch_pdf_text, http_client, read_local_text, resolve_seed, split_references
 
 PROFILE_SYSTEM = """You are a careful research analyst reading a paper in full.
 Extract only what the paper actually says; never invent benchmarks, baselines or citations.
@@ -53,10 +53,13 @@ async def build_seed(run_dir: Path, spec: str, llm: LLM) -> dict[str, object]:
     cache = run_dir / "cache"
     async with http_client() as client:
         meta: SeedMeta = await resolve_seed(client, spec)
-        text = await fetch_pdf_text(client, meta.arxiv_id, cache)
+        if meta.local_path:
+            text = read_local_text(Path(meta.local_path))
+        else:
+            text = await fetch_pdf_text(client, meta.arxiv_id, cache)
     body, refs_text = split_references(text)
     logger.info(
-        "seed {} body={} chars refs={} chars", meta.arxiv_id, len(body), len(refs_text)
+        "seed {} body={} chars refs={} chars", meta.local_path or meta.arxiv_id, len(body), len(refs_text)
     )
     header = f"Title: {meta.title}\nPublished: {meta.published}\nAbstract: {meta.abstract}\n"
     profile = await llm.structured(
