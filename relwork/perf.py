@@ -23,6 +23,7 @@ from loguru import logger
 from pydantic import BaseModel
 
 from relwork.llm import LLM
+from relwork.openalex import OpenAlexClient
 
 EXTRACTOR = "grid-v2"
 
@@ -38,11 +39,12 @@ def candidates(db: sqlite3.Connection, grades: tuple[int, ...] = (3,)) -> list[d
     meta = "LEFT JOIN paper_meta m ON m.pid=n.pid" if "paper_meta" in tables else ""
     columns = {row[1] for row in db.execute("PRAGMA table_info(paper_meta)")} if meta else set()
     oa_pdf = "COALESCE(m.oa_pdf,'')" if "oa_pdf" in columns else "''"
+    doi = "COALESCE(m.doi,'')" if "doi" in columns else "''"
     year = "COALESCE(m.year, CAST(substr(n.pub_date,1,4) AS INTEGER))" if "year" in columns else "CAST(substr(n.pub_date,1,4) AS INTEGER)"
     venue = "COALESCE(NULLIF(m.venue,''),n.venue,'')" if "venue" in columns else "COALESCE(n.venue,'')"
     placeholders = ",".join("?" for _ in grades)
     return [dict(row) for row in db.execute(
-        f"SELECT n.pid,n.title,n.abstract,n.arxiv_id,{oa_pdf} AS oa_pdf,"
+        f"SELECT n.pid,n.title,n.abstract,n.arxiv_id,{oa_pdf} AS oa_pdf,{doi} AS doi,"
         f"{year} AS year,{venue} AS venue,COALESCE(j.grade,0) AS grade,n.is_seed "
         f"FROM nodes n LEFT JOIN judgments j ON j.pid=n.pid {meta} "
         f"WHERE (n.is_seed=1 AND (COALESCE(n.arxiv_id,'')<>'' OR {oa_pdf}<>'')) "
@@ -140,13 +142,31 @@ def pdf_pages(path: Path) -> list[str]:
 def pdf_text(path: Path) -> str:
     return "\n\n".join(pdf_pages(path)).strip()
 
+async def recorded_links(paper: dict, openalex: OpenAlexClient | None) -> list[str]:
+    """Other copies of the paper (repositories, author pages) that OpenAlex knows about."""
+    doi = (paper.get("doi") or "").lower().removeprefix("https://doi.org/")
+    if openalex is None or not doi:
+        return []
+    try:
+        return await openalex.pdf_links(doi)
+    except (RuntimeError, httpx.HTTPError) as exc:
+        logger.warning("no PDF links from openalex for {}: {}", paper["pid"], exc)
+        return []
 
-async def obtain_pdf(paper: dict, run_dir: Path, client: httpx.AsyncClient) -> Path | None:
+async def obtain_pdf(paper: dict, run_dir: Path, client: httpx.AsyncClient,
+                     openalex: OpenAlexClient | None = None) -> Path | None:
     path = run_dir / "cache" / "pdf" / f"{paper['pid']}.pdf"
     if path.exists() and pdf_text(path):
         return path
     arxiv_url = f"https://arxiv.org/pdf/{paper['arxiv_id']}" if paper["arxiv_id"] else ""
-    for url in dict.fromkeys(filter(None, (arxiv_url, paper["oa_pdf"]))):
+    tried = list(dict.fromkeys(filter(None, (arxiv_url, paper["oa_pdf"]))))
+    if await _download_first(tried, paper, path, client):
+        return path
+    more = [url for url in await recorded_links(paper, openalex) if url not in tried]
+    return path if await _download_first(more, paper, path, client) else None
+
+async def _download_first(urls: list[str], paper: dict, path: Path, client: httpx.AsyncClient) -> bool:
+    for url in urls:
         try:
             logger.info("download PDF {} {}", paper["pid"], url)
             response = await client.get(url)
@@ -157,10 +177,10 @@ async def obtain_pdf(paper: dict, run_dir: Path, client: httpx.AsyncClient) -> P
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(response.content)
             if pdf_text(path):
-                return path
+                return True
         except (httpx.HTTPError, OSError) as exc:
             logger.warning("PDF unavailable for {}: {}", paper["pid"], exc)
-    return None
+    return False
 
 _TABLES_CHILD = """
 import json, sys, pymupdf
@@ -635,13 +655,19 @@ async def run_perf(run_dir: Path, grades: tuple[int, ...] = (3,), limit: int | N
         else:
             pending.append(paper)
     pdf_sem = asyncio.Semaphore(4)
+    oa_key = os.environ.get("RELWORK_OPENALEX_API_KEY", "")
+    openalex = OpenAlexClient(run_dir / "cache" / "openalex.sqlite", oa_key) if oa_key else None
     async with httpx.AsyncClient(follow_redirects=True, timeout=120.0,
                                  headers={"User-Agent": "relwork/0.1"}) as client:
         async def pdf_for(paper: dict) -> tuple[Path | None, float]:
             async with pdf_sem:
                 started = time.monotonic()
-                return await obtain_pdf(paper, run_dir, client), time.monotonic() - started
-        downloads = await asyncio.gather(*(pdf_for(paper) for paper in pending))
+                return await obtain_pdf(paper, run_dir, client, openalex), time.monotonic() - started
+        try:
+            downloads = await asyncio.gather(*(pdf_for(paper) for paper in pending))
+        finally:
+            if openalex:
+                await openalex.aclose()
     paths = [path for path, _ in downloads]
     no_full_text = [paper for paper, path in zip(pending, paths) if path is None]
     for paper, (path, seconds) in zip(pending, downloads):

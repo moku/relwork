@@ -226,3 +226,15 @@ class OpenAlexClient:
             {"node": to_node(w), "contexts": [], "intents": [], "influential": False}
             for w in works if w.get("title")
         ]
+
+    async def pdf_links(self, doi: str) -> list[str]:
+        """Every PDF link recorded for this DOI, arXiv first."""
+        work = await self._get(f"/works/doi:{doi}", {"select": "id,locations"})
+        links: list[str] = []
+        for loc in (work or {}).get("locations") or []:
+            match = _ARXIV_RE.search(loc.get("landing_page_url") or "")
+            if match:
+                links.append(f"https://arxiv.org/pdf/{match.group(1) or match.group(2)}")
+            if loc.get("pdf_url"):
+                links.append(loc["pdf_url"])
+        return sorted(dict.fromkeys(links), key=lambda url: "arxiv.org/" not in url)

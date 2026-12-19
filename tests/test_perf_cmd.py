@@ -3,6 +3,7 @@ import json
 import sqlite3
 import sys
 
+import httpx
 import pymupdf
 
 from relwork import cli, perf
@@ -112,6 +113,32 @@ def test_pdf_tries_arxiv_then_oa_without_network(tmp_path):
     assert seen == ["https://arxiv.org/pdf/1234.5678", "https://example.org/p.pdf"]
 
 
+def test_pdf_falls_back_to_every_recorded_link(tmp_path):
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((72, 72), "Results 42.1")
+        valid_pdf = doc.tobytes()
+    seen = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        ok = request.url.host == "repo.edu"
+        return httpx.Response(200 if ok else 403, content=valid_pdf if ok else b"")
+
+    class OpenAlex:
+        async def pdf_links(self, doi):
+            assert doi == "10.1/x"
+            return ["https://pub.org/p.pdf", "https://repo.edu/p.pdf", "https://never.org/p.pdf"]
+
+    paper = {"pid": "p", "arxiv_id": "", "oa_pdf": "https://pub.org/p.pdf", "doi": "https://doi.org/10.1/X"}
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await perf.obtain_pdf(paper, tmp_path, client, OpenAlex())
+
+    assert asyncio.run(run()) == tmp_path / "cache" / "pdf" / "p.pdf"
+    assert seen == ["https://pub.org/p.pdf", "https://repo.edu/p.pdf"]
+
+
 def test_grid_prompt_only_includes_pages_in_text_piece():
     text = "=== PAGE 1 ===\nfirst\n=== PAGE 2 ===\nsecond"
     prompt = perf.grid_prompt("Title", "Abstract", text, [["grid one"], ["grid two"]],
@@ -125,7 +152,7 @@ def test_cache_skip_force_and_failure_retry_without_network(tmp_path, monkeypatc
     make_graph(run_dir)
     seen = []
 
-    async def fake_pdf(paper, run_dir, client):
+    async def fake_pdf(paper, run_dir, client, openalex=None):
         seen.append(("pdf", paper["pid"]))
         return tmp_path / "dummy.pdf"
 

@@ -56,13 +56,13 @@ The crawl expands only some of the accepted papers, so `enrich` ends by fetching
 
 ## Performance leaderboard (`perf`)
 
-`relwork perf <run> [--grades 3|2,3] [--limit N] [--force]` downloads the full text of the seeds and of papers with the given grades (arXiv first, then the open-access PDF found by `enrich`), and asks the LLM to reproduce every results table as a grid (column headers once, one value list per row). Code then expands each grid into one row per number.
+`relwork perf <run> [--grades 3|2,3] [--limit N] [--force]` downloads the full text of the seeds and of papers with the given grades (arXiv first, then the open-access PDF found by `enrich`, then every other PDF link OpenAlex records for the DOI, such as repositories and author pages; that last step needs `RELWORK_OPENALEX_API_KEY`), and asks the LLM to reproduce every results table as a grid (column headers once, one value list per row). Code then expands each grid into one row per number.
 
 - `perf/rows.csv`: one number per line with method, dataset, metric, split, condition, whether it is the paper's own measurement or a cited one, and whether the value was found in the source text.
 - `perf.md`: per (dataset, metric, split) tables, only where at least two papers report it, best value per paper. Fractions and percentages are put on one scale, common name variants are merged (e.g. "CUHK Avenue" / "Avenue", "Frame-level AUC" / "AUC").
 - Each paper is cached under `perf/papers/`, so a rerun only extracts new papers. `PERF_CONCURRENCY` (default 8) sets parallel LLM calls.
 - **Values are machine-extracted: check the source before citing them.** The leaderboard does not separate supervision settings (unsupervised, weakly supervised, oracle), and surveys contribute cited numbers.
-- Paywalled papers without an open-access PDF are listed as having no full text.
+- Papers with no PDF at any of these links are listed as having no full text.
 
 On a 12-paper sample checked against the PDFs by a separate grading model, this extracted 94% of the key results with 93% row precision, at about 35 s per paper on one GPU with 8 parallel calls.
 
