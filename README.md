@@ -8,7 +8,7 @@ A local LLM reads the candidates against your own research context and keeps onl
 - **Recent papers first.** You can stop mid-crawl and still have the newest results.
 - **Local judgment.** All triage and grading runs on your own OpenAI-compatible endpoint. Sampling defaults follow the Qwen3 model card and judging asks for `reasoning_effort: xhigh` thinking (`relwork/llm.py`, `relwork/graph.py`); adjust these for another model.
 
-Output: `report.md`, `nodes.csv` / `edges.csv`, an interactive `graph.html`, and optional PNGs.
+Output: `report.md`, `nodes.csv` / `edges.csv`, an interactive `graph.html`, `timeline.html` (the same papers on a publication-time axis), and optional PNGs.
 On request, `perf` also builds a per-dataset performance leaderboard from the papers' full text.
 
 > Generated summaries and reports are currently written in **Korean**, because the prompts ask for it.
@@ -35,14 +35,24 @@ $R seed my-run                         # read seeds -> seeds.yaml
 $R facets my-run                       # propose facets -> facets.yaml; review and edit priorities
 $R crawl my-run --depth 2              # explore the citation graph -> report.md
                                        # --source s2|openalex fixes the source, with no automatic switch
-$R enrich my-run                       # authors, venue, year, DOI, open-access PDF, affiliations
-$R export my-run                       # nodes.csv, edges.csv, graph.mmd, graph.html (report refreshed)
+$R enrich my-run                       # authors, venue, year, DOI, open-access PDF, affiliations, reference lists
+$R export my-run                       # nodes.csv, edges.csv, graph.mmd, graph.html, timeline.html (report refreshed)
 $R perf my-run --grades 3              # optional: performance leaderboard -> perf.md, perf/rows.csv
 ```
 
 Run `crawl` again with the same run to resume from its cache. List already-known papers in `context.md` with their arXiv ids so the report can compute recall.
 
 A local draft as a seed is read only on your machine: its text goes to your own LLM endpoint, and only its references (DOI, arXiv id or title) are looked up in the citation sources; the draft itself is never sent there.
+
+## Timeline (`timeline.html`)
+
+One self-contained file with three linked views. Direct competitors (grade 3) have their own marker color.
+
+- **By topic**: time runs left to right, one lane per facet. Show every paper from a year you pick, and filter older ones by how often the map cites them. Seeds and direct competitors always stay. Click a paper to see only its citations.
+- **One paper**: what it cites on the left and what cites it on the right, with the citing sentence when Semantic Scholar has one. References that did not make the map are listed below.
+- **Overview**: papers per quarter in each topic plus the most-cited names. Maps with more than 220 papers open here.
+
+The crawl expands only some of the accepted papers, so `enrich` ends by fetching the reference lists it never asked for. This adds citations between papers already in the map, never new candidates. For a run made before this existed, use `relwork refs <run>` and then `relwork timeline <run>`.
 
 ## Performance leaderboard (`perf`)
 
@@ -80,7 +90,7 @@ Semantic Scholar (default), OpenAlex, Crossref and arXiv, plus open-access PDFs 
 Output and prompts default to **Korean**. To use another language, change these (or ask your coding agent to):
 
 - `relwork/seed.py`: the prompt lines that set the output language for seed analysis
-- `relwork/export.py`, `relwork/graph.py`, `relwork/perf.py`: report and leaderboard labels and section titles
+- `relwork/export.py`, `relwork/graph.py`, `relwork/perf.py`, `relwork/timeline_template.html`: report and leaderboard labels and section titles
 - `relwork/cli.py`: the research context template
 - `skill/SKILL.md`: skill description, trigger phrases and instructions
 

@@ -4,8 +4,10 @@
     relwork seed <run>      # stage 1: read seeds -> seeds.yaml
     relwork facets <run>    # stage 2: seeds + context.md -> facets.yaml (human edits it)
     relwork crawl <run> [--depth 2]  # stage 3: citation-graph exploration -> report.md
-    relwork enrich <run>    # venue/year + affiliations for accepted papers
-    relwork export <run>    # accepted subgraph -> nodes.csv, edges.csv, graph.mmd, graph.html
+    relwork enrich <run>    # venue/year + affiliations + complete reference lists for accepted papers
+    relwork export <run>    # accepted subgraph -> nodes.csv, edges.csv, graph.mmd, graph.html, timeline.html
+    relwork refs <run>      # only the reference-list part of enrich
+    relwork timeline <run>  # only timeline.html
     relwork perf <run> [--grades 3] [--limit N] [--force]  # full-text performance leaderboard
 
 context.md is free-form: research goal, idea, papers found so far, decisions, open
@@ -28,7 +30,9 @@ from relwork.graph import Graph, crawl, write_report
 from relwork.models import FacetSet
 from relwork.llm import LLM
 from relwork.perf import run_perf
+from relwork.refs import complete_refs
 from relwork.seed import build_facets, build_seed
+from relwork.timeline import write_timeline
 
 RUNS_DIR = Path(__file__).resolve().parent.parent / "runs"
 
@@ -91,7 +95,8 @@ async def cmd_facets(run: str) -> None:
 
 
 def render_images(run_dir: Path) -> None:
-    """graph.png = network view of graph.html, graph_tree.png = discovery tree (mermaid).
+    """graph.png = network view of graph.html, timeline.png = first view of timeline.html,
+    graph_tree.png = discovery tree (mermaid).
 
     Needs node + a puppeteer install (RELWORK_PUPPETEER_DIR, e.g. a mermaid-cli dir).
     """
@@ -104,6 +109,8 @@ def render_images(run_dir: Path) -> None:
         return
     script = Path(__file__).resolve().parent.parent / "scripts" / "screenshot.cjs"
     subprocess.run(["node", str(script), pdir, str(run_dir / "graph.html"), str(run_dir / "graph.png")],
+                   check=True, stdin=subprocess.DEVNULL)
+    subprocess.run(["node", str(script), pdir, str(run_dir / "timeline.html"), str(run_dir / "timeline.png"), "full"],
                    check=True, stdin=subprocess.DEVNULL)
     # mermaid's default limits replace large diagrams with an error image, and mmdc still exits 0.
     mmd_config = run_dir / "mermaid.config.json"
@@ -124,6 +131,8 @@ def main() -> None:
         sub.add_parser(name).add_argument("run")
     sub.add_parser("export").add_argument("run")
     sub.add_parser("enrich").add_argument("run")
+    sub.add_parser("refs").add_argument("run")
+    sub.add_parser("timeline").add_argument("run")
     p_crawl = sub.add_parser("crawl")
     p_crawl.add_argument("run")
     p_crawl.add_argument("--depth", type=int, default=2)
@@ -144,6 +153,12 @@ def main() -> None:
     elif args.cmd == "enrich":
         LLM()  # loads .env into os.environ
         asyncio.run(enrich(RUNS_DIR / args.run))
+        asyncio.run(complete_refs(RUNS_DIR / args.run))
+    elif args.cmd == "refs":
+        LLM()  # loads .env into os.environ
+        asyncio.run(complete_refs(RUNS_DIR / args.run))
+    elif args.cmd == "timeline":
+        logger.info("wrote {}", write_timeline(RUNS_DIR / args.run))
     elif args.cmd == "export":
         run_dir = RUNS_DIR / args.run
         if (run_dir / "graph.sqlite").exists() and (run_dir / "facets.yaml").exists():
@@ -153,6 +168,7 @@ def main() -> None:
             write_report(run_dir, Graph(run_dir / "graph.sqlite"), facets, context)
         for path in export(RUNS_DIR / args.run).values():
             logger.info("wrote {}", path)
+        logger.info("wrote {}", write_timeline(RUNS_DIR / args.run))
         render_images(RUNS_DIR / args.run)
     elif args.cmd == "crawl":
         LLM()  # loads .env into os.environ

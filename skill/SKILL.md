@@ -35,10 +35,12 @@ description: 시드 논문 1~3편에서 출발해 인용 그래프(레퍼런스�
    라운드마다 `report.md` 가 덮어써지므로 중간 결과 공유 가능. 한 번에 6라운드까지만 돌므로, 마지막 라운드에 새 노드가 많이 남았으면 같은 명령을 다시 실행해 이어간다.
    pgrep 로 볼 땐 `pgrep -f "[.]venv/bin/relwork crawl"` (자기 쉘 매칭 방지).
 6. **보강** — `$R enrich <run>` (학회·연도: 로컬 논문 DB(선택) → S2 venue → arXiv / 기관: PDF 첫 2쪽 → 로컬 LLM).
+   끝에 참고문헌 목록을 안 받아온 논문의 목록도 채운다(지도 안 인용 관계가 빠짐없이 나오게; 새 후보는 안 생김). 예전 런은 `$R refs <run>` 만 따로.
 7. **내보내기** — `$R export <run>` → `nodes.csv`·`edges.csv`(from 이 to 를 인용)·`graph.html`(네트워크/계보 토글)·
-   `graph.png`(네트워크)·`graph_tree.png`(계보).
+   `graph.png`(네트워크)·`graph_tree.png`(계보)·`timeline.html`/`timeline.png`(시간축: 주제별 시간표, 한 논문의 앞뒤, 전체 요약).
+   시간축만 다시 만들 땐 `$R timeline <run>`.
 8. **보고** — `report.md` 핵심(직접 경쟁 등급 3, 허브=맵 안 피인용 상위, 회수율, 놓친 논문과 이유)을 개조식으로 요약하고
-   `graph.png`·`graph.html` 첨부.
+   `timeline.png`·`timeline.html` 첨부(네트워크 그림은 요청 시).
    끝에 한 줄: 「성능표 필요하면 말해달라 (대상 N편, 예상 M분)」 — N = 등급3 수(적으면 등급2+3), M ≈ N×0.6분.
 9. **성능표 (요청 시에만)** — `$R perf <run> [--grades 3|2,3] [--limit N]` → 전문 PDF 에서 표 격자 추출(로컬 LLM 단독),
    `perf/rows.csv`(숫자 1개=1줄) + `perf.md`(데이터셋·지표·분할별 순위표, 2편 이상 보고한 조합만). 편별 캐시라 재실행은 새 논문만.
