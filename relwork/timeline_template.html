@@ -94,7 +94,10 @@ function W(){const L=196,TW=190,H=23,LANES=16;
  const P={};let y0=0,lab='',b='',o='';
  let end=W;
  lanes.forEach(([k,name,a],li)=>{const rows=[];a.sort((p,q)=>at(N[p])-at(N[q])||rival(N[q])-rival(N[p])||N[q].c-N[p].c);
-  for(const i of a){const n=N[i],x=at(n),e=x+20+Math.min(tw(n.s,12,n.c>=8||n.seed?'600':''),TW);let r=rows.findIndex(z=>z<=x-R(n.c));if(r<0)r=rows.length;rows[r]=e;end=Math.max(end,e);P[i]=[x,y0+8+H/2+r*H]}
+  // Papers that appeared together take adjacent rows: a gap between them would read as a different date.
+  for(let s=0,z;s<a.length;s=z){const x=at(N[a[s]]);z=s;while(z<a.length&&at(N[a[z]])==x)z++;const g=a.slice(s,z);
+   let r=0;while(g.some((i,k)=>rows[r+k]>x-R(N[i].c)))r++;
+   g.forEach((i,k)=>{const n=N[i],e=x+20+Math.min(tw(n.s,12,n.c>=8||n.seed?'600':''),TW);rows[r+k]=e;end=Math.max(end,e);P[i]=[x,y0+8+H/2+(r+k)*H]})}
   const t=wrap(name,L-26,12.5,9),h=Math.max(rows.length*H+16,t.length*16+(k=='seed'?14:40));b+=li%2?'':`<rect y="${y0}" width="9999" height="${h}" fill="var(--band)"/>`;
   lab+=lane(h,li%2,name,k=='seed'?'':a.length<tot[k]?`${num(tot[k])}편 중 ${num(a.length)}편`:`${num(a.length)}편`);y0+=h});
  // Papers of one column share an x: bow those lines to the left so they do not merge into one vertical stroke.
