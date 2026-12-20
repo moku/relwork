@@ -37,7 +37,7 @@ description: 시드 논문 1~3편에서 출발해 인용 그래프(레퍼런스�
 6. **보강** — `$R enrich <run>` (학회·연도: 로컬 논문 DB(선택) → S2 venue → arXiv / 기관: PDF 첫 2쪽 → 로컬 LLM).
    끝에 참고문헌 목록을 안 받아온 논문의 목록도 채운다(지도 안 인용 관계가 빠짐없이 나오게; 새 후보는 안 생김). 예전 런은 `$R refs <run>` 만 따로.
 7. **내보내기** — `$R export <run>` → `nodes.csv`·`edges.csv`(from 이 to 를 인용)·`graph.html`(네트워크/계보 토글)·
-   `graph.png`(네트워크)·`graph_tree.png`(계보)·`timeline.html`/`timeline.png`(시간축: 주제별 시간표, 한 논문의 앞뒤, 전체 요약).
+   `graph.png`(네트워크)·`graph_tree.png`(계보)·`timeline.html`/`timeline.png`(시간축: 주제별 시간표, 출판처별 시간표, 한 논문의 앞뒤, 전체 요약).
    시간축만 다시 만들 땐 `$R timeline <run>`.
 8. **보고** — `report.md` 핵심(직접 경쟁 등급 3, 허브=맵 안 피인용 상위, 회수율, 놓친 논문과 이유)을 개조식으로 요약하고
    `timeline.png`·`timeline.html` 첨부(네트워크 그림은 요청 시).
