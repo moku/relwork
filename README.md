@@ -46,13 +46,16 @@ A local draft as a seed is read only on your machine: its text goes to your own 
 
 ## Timeline (`timeline.html`)
 
-One self-contained file with three linked views. Direct competitors (grade 3) have their own marker color.
+One self-contained file with four linked views. Direct competitors (grade 3) have their own marker color.
 
 - **By topic**: time runs left to right, one lane per facet. Show every paper from a year you pick, and filter older ones by how often the map cites them. Seeds and direct competitors always stay. Click a paper to see only its citations.
+- **By venue**: one lane per conference or journal, years left to right. Inside a year, conferences follow the dates they were held (2021–2027 dates from [ccf-deadlines](https://github.com/ccfddl/ccf-deadlines), usual dates otherwise) and journal and arXiv papers the order they appeared. Can be limited to one topic. Papers with only an arXiv record have their own lane.
 - **One paper**: what it cites on the left and what cites it on the right, with the citing sentence when Semantic Scholar has one. References that did not make the map are listed below.
 - **Overview**: papers per quarter in each topic plus the most-cited names. Maps with more than 220 papers open here.
 
 The crawl expands only some of the accepted papers, so `enrich` ends by fetching the reference lists it never asked for. This adds citations between papers already in the map, never new candidates. For a run made before this existed, use `relwork refs <run>` and then `relwork timeline <run>`.
+
+`enrich` then merges papers that the citation source lists twice, such as the arXiv and published versions: same title, at most two years apart, and a shared first author when both are known.
 
 ## Performance leaderboard (`perf`)
 

@@ -30,7 +30,7 @@ body.print{height:auto}body.print #wrap{overflow:visible}body.print .ax,body.pri
 <div id="wrap"></div><div id="tip"></div><div id="card"></div>
 <script>
 const d=__DATA__,N=d.nodes;
-const V={a:'주제별 시간표',c:'한 논문의 앞뒤',d:'전체 요약'},FIT=220;
+const V={a:'주제별 시간표',w:'출판처별 시간표',c:'한 논문의 앞뒤',d:'전체 요약'},FIT=220;
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),num=n=>n.toLocaleString();
 const cv=document.createElement('canvas').getContext('2d');
 const tw=(s,f=12,b='')=>{cv.font=`${b} ${f}px system-ui,"Apple SD Gothic Neo",sans-serif`;return cv.measureText(s).width};
@@ -41,15 +41,15 @@ const out=N.map(()=>[]),inn=N.map(()=>[]);d.edges.forEach(e=>{out[e[0]].push(e);
 const rival=n=>n.g==3&&!n.seed;
 // Papers kept whatever their citation count: seeds, direct competitors, and everything from the chosen year on.
 const always=(n,y)=>n.seed||rival(n)||(y&&n.x>=y);
-function autoMin(){let m=0;while(m<60&&N.filter(n=>n.seed||rival(n)||n.c>=m).length>Math.max(FIT,N.filter(rival).length+130))m++;return m}
+function autoMin(t){const A=t?N.filter(n=>n.f==t):N;let m=0;while(m<60&&A.filter(n=>n.seed||rival(n)||n.c>=m).length>Math.max(FIT,A.filter(rival).length+130))m++;return m}
 const q=new URLSearchParams(location.hash.slice(1));
-let S={v:q.get('v')||(N.length>FIT?'d':'a'),y:+q.get('y')||0,m:q.has('m')?+q.get('m'):autoMin(),p:q.get('p'),all:+q.get('all')||0};
+let S={v:q.get('v')||(N.length>FIT?'d':'a'),y:+q.get('y')||0,m:q.has('m')?+q.get('m'):autoMin(),p:q.get('p'),all:+q.get('all')||0,t:q.get('t')||''};
 // Years with more papers get more width, so crowded recent years stay readable.
 function scale(ns,x0,x1,k=.5){const y0=Math.floor(Math.min(...ns.map(n=>n.x))),hi=Math.max(...ns.map(n=>n.x)),y1=Math.floor(hi),c={};ns.forEach(n=>c[Math.floor(n.x)]=(c[Math.floor(n.x)]||0)+1);
  const m=Math.max(...Object.values(c)),ys=[];let s=0;for(let y=y0;y<=y1;y++){const w=c[y]?.16+Math.pow(c[y]/m,k):.07;ys.push([y,s,w]);s+=w}
  const tot=s-ys.at(-1)[2]*(1-Math.min(1,hi-y1+.04));const f=t=>{const a=ys.find(r=>r[0]==Math.floor(t))||ys.at(-1);return x0+(a[1]+(t-a[0])*a[2])/tot*(x1-x0)};f.ys=ys.map(([y,a,w])=>[y,x0+a/tot*(x1-x0),w/tot*(x1-x0)]);return f}
-function axis(f,h,x1){let g='',t='',lx=-99;for(const[y,x,w]of f.ys){if(x-lx>=38){g+=`<line x1="${x}" x2="${x}" y1="0" y2="${h}" stroke="var(--grid)"/>`;t+=`<text x="${x+4}" y="24" font-size="13" font-weight="600">${y}</text>`;lx=x}
- if(w>260)for(const m of[3,6,9]){const a=x+w*m/12;if(a<x1-20){g+=`<line x1="${a}" x2="${a}" y1="0" y2="${h}" stroke="var(--grid)" stroke-dasharray="2 4"/>`;t+=`<text class="m" x="${a+4}" y="24" font-size="11">${m+1}월</text>`}}}return[g,t]}
+function axis(f,h,x1,months=1){let g='',t='',lx=-99;for(const[y,x,w]of f.ys){if(x-lx>=38){g+=`<line x1="${x}" x2="${x}" y1="0" y2="${h}" stroke="var(--grid)"/>`;t+=`<text x="${x+4}" y="24" font-size="13" font-weight="600">${y}</text>`;lx=x}
+ if(months&&w>260)for(const m of[3,6,9]){const a=x+w*m/12;if(a<x1-20){g+=`<line x1="${a}" x2="${a}" y1="0" y2="${h}" stroke="var(--grid)" stroke-dasharray="2 4"/>`;t+=`<text class="m" x="${a+4}" y="24" font-size="11">${m+1}월</text>`}}}return[g,t]}
 const R=c=>Math.min(10,3.5+Math.sqrt(c)*1.25);
 const mark=(n,x,y,r)=>n.seed?`<rect x="${x-6}" y="${y-6}" width="12" height="12" rx="2" fill="var(--fg)" stroke="var(--bg)" stroke-width="2"/>`:`<circle cx="${x}" cy="${y}" r="${rival(n)?Math.max(r,5):r}" fill="var(--${rival(n)?'rival':'node'})" stroke="var(--bg)" stroke-width="1.5"/>`;
 const curve=(a,b)=>{const dx=Math.max(24,Math.abs(a[0]-b[0])*.45);return`M${a[0]} ${a[1]}C${a[0]+dx} ${a[1]} ${b[0]-dx} ${b[1]} ${b[0]} ${b[1]}`};
@@ -62,9 +62,12 @@ const lay=(L,W,H,ax,lab,body)=>$('wrap').innerHTML=`<div class="grid" style="gri
 const opt=(v,t,c)=>`<option value="${v}"${v==c?' selected':''}>${t}</option>`;
 const no=d.undated?` 출판일을 모르는 ${d.undated}편은 빠졌습니다.`:'';
 
+function filters(extra=''){
+ $('ctl').innerHTML=`<label>이 해부터 모두 표시 <select id="y">${opt(0,'사용 안 함',S.y)}${years.map(y=>opt(y,`${y}년 (${num(N.filter(n=>n.x>=y).length)}편)`,S.y)).join('')}</select></label><label>${S.y?'그 전 논문은':'논문은'} 지도 안 인용 <select id="m">${[...new Set([0,1,2,3,5,9,10,20,50,S.m])].sort((a,b)=>a-b).map(m=>opt(m,m?m+'번 이상':'상관없이',S.m)).join('')}</select></label>${extra}`;
+ $('y').onchange=e=>go({y:+e.target.value});$('m').onchange=e=>go({m:+e.target.value});}
+
 function A(){const L=196;let idx=N.map((n,i)=>i).filter(i=>always(N[i],S.y)||N[i].c>=S.m);
- $('ctl').innerHTML=`<label>이 해부터 모두 표시 <select id="y">${opt(0,'사용 안 함',S.y)}${years.map(y=>opt(y,`${y}년 (${num(N.filter(n=>n.x>=y).length)}편)`,S.y)).join('')}</select></label><label>${S.y?'그 전 논문은':'논문은'} 지도 안 인용 <select id="m">${[...new Set([0,1,2,3,5,9,10,20,50,S.m])].sort((a,b)=>a-b).map(m=>opt(m,m?m+'번 이상':'상관없이',S.m)).join('')}</select></label>`;
- $('y').onchange=e=>go({y:+e.target.value});$('m').onchange=e=>go({m:+e.target.value});
+ filters();
  const W=1564+Math.min(1600,Math.max(0,idx.length-260)*3),f=scale(idx.map(i=>N[i]),10,W-140),P={};let y=0,o='',lab='',b='';const H=23,TW=190;
  const lanes=[['SEED','시드 논문'],...Object.entries(d.facets)].filter(([k])=>idx.some(i=>N[i].f==k));
  lanes.forEach(([fid,fn],li)=>{const it=idx.filter(i=>N[i].f==fid).sort((a,b)=>N[a].x-N[b].x),rows=[];
@@ -76,6 +79,32 @@ function A(){const L=196;let idx=N.map((n,i)=>i).filter(i=>always(N[i],S.y)||N[i
  for(const i of idx){const n=N[i],[x,yy,r,fl]=P[i],bw=n.c>=8||n.seed?600:400;o+=`<g class="n" data-i="${i}">${mark(n,x,yy,r)}<text class="halo" x="${fl?x-r-5:x+r+5}" y="${yy+4}" text-anchor="${fl?'end':'start'}" font-size="12" font-weight="${bw}">${esc(cut(n.s,TW,12,bw==600?'600':''))}</text></g>`}
  const[g,t]=axis(f,y,W);lay(L,W,y+12,t,lab,b+g+o);
  $('sub').textContent=`가로는 출판 시점, 세로는 주제입니다. ${num(d.total)}편 중 ${num(idx.length)}편을 표시했습니다.${idx.length<N.length?' 시드와 직접 경쟁 논문은 항상 표시합니다.':''} 논문이 많은 해는 폭을 넓혔습니다.${no}`;
+ key([...base,ln('past')+'고른 논문이 인용한 것',ln('next')+'고른 논문을 인용한 것'])}
+
+// Venues as lanes. Only years are marked; inside a year papers stand in the order they appeared, so the papers
+// of one conference form one vertical line and a June conference stands left of a December one.
+function W(){const L=196,TW=190,H=23,LANES=16;
+ filters(`<label>주제 <select id="tp">${opt('','모든 주제',S.t)}${Object.entries(d.facets).map(([k,v])=>opt(k,esc(v),S.t)).join('')}</select></label>`);$('tp').onchange=e=>go({t:e.target.value,m:autoMin(e.target.value)});
+ const M=N.filter(n=>!n.seed),cnt={};M.forEach(n=>cnt[n.w]=(cnt[n.w]||0)+1);
+ const own=Object.keys(cnt).filter(w=>w&&w!='arXiv'&&cnt[w]>1).sort((a,b)=>cnt[b]-cnt[a]).slice(0,LANES),of=n=>n.seed?'seed':!n.w?'none':n.w=='arXiv'?'arxiv':own.includes(n.w)?'v'+n.w:'rest';
+ const others=new Set(M.filter(n=>of(n)=='rest').map(n=>n.w)).size,tot={};M.forEach(n=>tot[of(n)]=(tot[of(n)]||0)+1);
+ const idx=N.map((n,i)=>i).filter(i=>(always(N[i],S.y)||N[i].c>=S.m)&&(N[i].seed||!S.t||N[i].f==S.t));
+ const lanes=[['seed','시드 논문'],...own.map(w=>['v'+w,w]),['rest',`그 밖의 ${others}곳`],['arxiv','arXiv만 확인됨'],['none','출판처 모름']].map(([k,t])=>[k,t,idx.filter(i=>of(N[i])==k)]).filter(l=>l[2].length);
+ const W=1564+Math.min(1600,Math.max(0,idx.length-260)*3),when=n=>n.y+(n.o??0)*.97,f=scale(idx.map(i=>({x:when(N[i])})),10,W-150),at=n=>f(when(n));
+ const P={};let y0=0,lab='',b='',o='';
+ let end=W;
+ lanes.forEach(([k,name,a],li)=>{const rows=[];a.sort((p,q)=>at(N[p])-at(N[q])||rival(N[q])-rival(N[p])||N[q].c-N[p].c);
+  for(const i of a){const n=N[i],x=at(n),e=x+20+Math.min(tw(n.s,12,n.c>=8||n.seed?'600':''),TW);let r=rows.findIndex(z=>z<=x-R(n.c));if(r<0)r=rows.length;rows[r]=e;end=Math.max(end,e);P[i]=[x,y0+8+H/2+r*H]}
+  const t=wrap(name,L-26,12.5,9),h=Math.max(rows.length*H+16,t.length*16+(k=='seed'?14:40));b+=li%2?'':`<rect y="${y0}" width="9999" height="${h}" fill="var(--band)"/>`;
+  lab+=lane(h,li%2,name,k=='seed'?'':a.length<tot[k]?`${num(tot[k])}편 중 ${num(a.length)}편`:`${num(a.length)}편`);y0+=h});
+ // Papers of one column share an x: bow those lines to the left so they do not merge into one vertical stroke.
+ const E=d.edges.filter(e=>P[e[0]]&&P[e[1]]),op=E.length>1500?.06:E.length>400?.13:.26,path=(a,b)=>{if(a[0]!=b[0])return curve(a,b);const k=a[0]-Math.min(90,16+Math.abs(a[1]-b[1])*.16);return`M${a[0]} ${a[1]}C${k} ${a[1]} ${k} ${b[1]} ${b[0]} ${b[1]}`};
+ for(const[s,t,inf]of E)o+=`<path class="e" data-s="${s}" data-t="${t}" d="${path(P[t],P[s])}" fill="none" stroke="var(--edge)" stroke-width="${inf?1.8:1}" opacity="${inf?op*1.7:op}"/>`;
+ for(const i of idx){const n=N[i],[x,y]=P[i],bw=n.c>=8||n.seed?600:400;o+=`<g class="n" data-i="${i}">${mark(n,x,y,R(n.c))}<text class="halo" x="${x+14}" y="${y+4}" font-size="12" font-weight="${bw}">${esc(cut(n.s,TW,12,bw==600?'600':''))}</text></g>`}
+ const[g,t]=axis(f,y0,W,0);
+ lay(L,end+8,y0+12,t,lab,b+g+o);
+ const lost=idx.filter(i=>N[i].o==null).length;
+ $('sub').textContent=`가로는 출판된 해, 세로는 출판처입니다. 같은 해 안에서는 학회가 열린 순서, 저널과 arXiv는 나온 순서대로 놓았습니다. ${num(d.total)}편 중 ${num(idx.length)}편을 표시했습니다.${lost?` 나온 때를 모르는 ${lost}편은 그해 맨 앞에 있습니다.`:''}${no}`;
  key([...base,ln('past')+'고른 논문이 인용한 것',ln('next')+'고른 논문을 인용한 것'])}
 
 function C(){if(S.p==null||!N[S.p])S.p=N.map((n,i)=>i).reduce((a,b)=>Math.min(out[b].length,inn[b].length)>Math.min(out[a].length,inn[a].length)?b:a);
@@ -117,14 +146,14 @@ function O(){const L=230,W=1530,LH=116,qt=x=>Math.floor(x*4)/4;$('ctl').innerHTM
  $('sub').textContent=`주제마다 분기별로 나온 논문 수를 막대로 그렸습니다. 이름은 많이 인용된 논문과 직접 경쟁 논문이고, 옆 숫자는 지도 안 인용 수입니다.${no}`;
  key([`<svg width="16" height="14"><rect x="2" y="2" width="11" height="12" rx="2" fill="var(--bar)"/></svg>분기별 논문 수(가장 높은 막대 ${m}편)`,dot('fg',5)+'많이 인용된 논문',dot('rival',5)+'직접 경쟁 논문',ln('edge')+'표시한 논문 사이의 주요 인용'])}
 
-function draw(){pin=null;$('card').style.display=$('tip').style.display='none';document.querySelectorAll('#views button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v==S.v));({a:A,c:C,d:O})[S.v]()}
+function draw(){pin=null;$('card').style.display=$('tip').style.display='none';document.querySelectorAll('#views button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v==S.v));({a:A,w:W,c:C,d:O})[S.v]()}
 const url=()=>'#'+new URLSearchParams(Object.fromEntries(Object.entries(S).filter(([k,v])=>v!=null)));
 function go(o){S={...S,...o};draw();history.pushState(S,'',url());if('v'in o||'p'in o)home()}
 // Start at the recent end when the time axis is wider than the window.
 const home=()=>$('wrap').scrollTo(S.v=='c'?0:1e6,0);
 onpopstate=e=>{if(e.state){S=e.state;draw()}};
 let pin=null;function hot(i){const s=$('wrap').querySelector('svg.body');if(!s)return;s.classList.toggle('hot',i!=null);if(i!=null)i=String(i);const on=new Set([i]);s.querySelectorAll('.e').forEach(e=>{const p=i!=null&&e.dataset.s==i,x=i!=null&&e.dataset.t==i;e.classList.toggle('p',p);e.classList.toggle('x',x);if(p)on.add(e.dataset.t);if(x)on.add(e.dataset.s)});s.querySelectorAll('.n').forEach(n=>n.classList.toggle('on',on.has(n.dataset.i)))}
-const head=n=>`<b>${esc(n.t)}</b><span>${esc(n.v)} · ${n.d} · 지도 안 인용 ${n.c}${rival(n)?' · 직접 경쟁':''}</span>`;
+const head=n=>`<b>${esc(n.t)}</b><span>${esc(n.v)} · ${n.y>+n.d.slice(0,4)||(n.o!=null&&n.w!='arXiv'&&Math.abs(n.y+n.o-n.x)>.1)?'첫 공개 ':''}${n.d} · 지도 안 인용 ${n.c}${rival(n)?' · 직접 경쟁':''}</span>`;
 let last=null;$('wrap').onmousemove=e=>{const g=e.target.closest('.n'),t=$('tip');if(!g){t.style.display='none';if(pin==null&&last!=null&&S.v!='c')hot(null);last=null;return}
  if(g.dataset.i!==last){last=g.dataset.i;t.innerHTML=head(N[last])+`<br>${esc(N[last].why)}`;if(pin==null&&S.v!='c')hot(last)}
  t.style.display='block';t.style.left=Math.max(4,Math.min(e.clientX+14,innerWidth-420))+'px';t.style.top=Math.max(4,Math.min(e.clientY+14,innerHeight-t.offsetHeight-10))+'px'};
@@ -133,6 +162,6 @@ $('wrap').onclick=e=>{const g=e.target.closest('.n'),k=$('card');if(!g){pin=null
  if(S.v!='c'){pin=i;hot(i)}$('tip').style.display='none';
  k.innerHTML=`<button class="x" aria-label="닫기">✕</button>${head(n)}<p><span>${esc(n.a)}</span></p><p>${esc(n.why)}</p>${n.con?`<p><span>내 연구와 다른 점</span><br>${esc(n.con)}</p>`:''}<div class="row">${S.v!='c'?'<button id="see">이 논문의 앞뒤 보기</button>':''}${/^https?:/.test(n.u)?`<a href="${esc(n.u)}" target="_blank" rel="noopener noreferrer">논문 열기</a>`:''}</div>`;
  k.style.display='block';k.querySelector('.x').onclick=()=>{k.style.display='none';pin=null;if(S.v!='c')hot(null)};if($('see'))$('see').onclick=()=>go({v:'c',p:i})};
-$('ttl').textContent=d.name;$('views').innerHTML=Object.entries(V).map(([k,v])=>`<button data-v="${k}">${v}</button>`).join('');$('views').onclick=e=>{if(e.target.dataset.v)go({v:e.target.dataset.v})};
+$('ttl').textContent=d.name;$('views').innerHTML=Object.entries(V).map(([k,v])=>`<button data-v="${k}">${v}</button>`).join('');$('views').onclick=e=>{if(e.target.dataset.v)go({v:e.target.dataset.v,...(S.t?{t:'',m:autoMin()}:{})})};
 draw();home();history.replaceState(S,'',url());
 </script></body></html>

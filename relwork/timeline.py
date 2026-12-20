@@ -17,9 +17,15 @@ import yaml
 
 from relwork.graph import Graph, format_authors
 from relwork.models import FacetSet
+from relwork.venues import conference_year, merge_spellings, place_in_year, venue_name
 
 TEMPLATE = Path(__file__).with_name("timeline_template.html")
 _SENTENCE_CHARS = 240
+
+
+def _plain(title: str) -> str:
+    """Publishers leave markup in titles: CO<sub>2</sub>."""
+    return " ".join(re.sub(r"</?[a-zA-Z][^<>]*>", "", title).split())
 
 
 def _short(title: str) -> str:
@@ -58,25 +64,34 @@ def timeline_data(run_dir: Path) -> dict[str, Any]:
     index: dict[str, int] = {}
     undated = 0
     known = {f.id for f in facets}
-    for pid, title, date, arxiv, seed, facet, grade, reason, contrast in g.db.execute(
-        "SELECT n.pid, n.title, n.pub_date, n.arxiv_id, n.is_seed, j.facet, j.grade, j.reason, j.contrast "
+    for pid, title, date, node_venue, arxiv, seed, facet, grade, reason, contrast in g.db.execute(
+        "SELECT n.pid, n.title, n.pub_date, n.venue, n.arxiv_id, n.is_seed, j.facet, j.grade, j.reason, j.contrast "
         "FROM nodes n LEFT JOIN judgments j USING(pid) WHERE n.is_seed=1 OR j.grade>=2"
     ).fetchall():
         m = meta.get(pid, {})
+        title = _plain(title)
         date = date or str(m.get("year") or "")
         if not date[:4].isdigit():
             undated += 1
             continue
         index[pid] = len(nodes)
-        venue = f"{m.get('venue') or ''} {m.get('year') or ''}".strip()
+        where = venue_name(m.get("venue") or node_venue or ("arXiv" if arxiv else ""))
+        year = conference_year(where, int(m.get("year") or date[:4]), date)
+        venue = f"{m['venue']} {year}" if m.get("venue") else ""
         nodes.append({
-            "t": title, "s": _short(title), "d": date[:7], "x": decimal_date(date), "v": venue or date[:4],
+            "t": title, "s": _short(title), "d": date[:7], "x": decimal_date(date), "v": venue or str(year),
+            # Where, in which year and when in that year it appeared: a conference paper belongs to the days
+            # of the conference, although "x" (first public date, often arXiv) can be months earlier.
+            "w": where, "y": year, "o": place_in_year(where, year, date),
             "f": facet if facet in known else "SEED", "g": grade or 0, "seed": int(bool(seed)), "c": 0,
             "a": format_authors(json.loads(m.get("authors") or "[]"), 3),
             "u": m.get("url") or (f"https://arxiv.org/abs/{arxiv}" if arxiv else ""),
             "why": reason or "", "con": contrast or "",
             "r": [], "n": None, "m": None,  # references outside the map, all references, all known citers
         })
+
+    for node, name in zip(nodes, merge_spellings([n["w"] for n in nodes])):
+        node["w"] = name
 
     edges: list[list[Any]] = []
     other: dict[str, int] = {}
@@ -85,7 +100,7 @@ def timeline_data(run_dir: Path) -> dict[str, Any]:
     def outside(pid: str, title: str, year: Any, cites: int) -> int:
         if pid not in other:
             other[pid] = len(others)
-            others.append([title, year, cites])
+            others.append([_plain(title or ""), year, cites])
         return other[pid]
 
     fetched = dict(g.db.execute("SELECT pid, n FROM expanded WHERE direction='references'"))

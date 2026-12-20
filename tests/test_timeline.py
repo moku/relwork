@@ -3,6 +3,7 @@ import json
 
 import yaml
 
+from relwork import timeline
 from relwork import refs as refs_mod
 from relwork.graph import Graph
 from relwork.refs import complete_refs
@@ -69,3 +70,45 @@ def test_complete_refs_adds_map_edges_but_no_candidates(tmp_path, monkeypatch):
     assert json.loads(g.db.execute("SELECT refs FROM paper_refs WHERE pid='A'").fetchone()[0])[0][0] == "B"
     asyncio.run(complete_refs(tmp_path))
     assert asked[1:] in ([], [["U"]])  # papers the source did not return are asked again, nothing else
+
+
+def test_title_markup_is_removed():
+    assert timeline._plain("CO<sub>2</sub> reduction over <i>Cu</i> at x < 5 and y > 3") == "CO2 reduction over Cu at x < 5 and y > 3"
+
+
+def test_venue_names():
+    from relwork.venues import merge_spellings, venue_name
+    for raw, name in {
+        "IEEE Robotics and Automation Letters": "RA-L",
+        "IEEE International Conference on Robotics and Automation": "ICRA",
+        "2025 IEEE/CVF Conference on Computer Vision and Pattern Recognition Workshops (CVPRW)": "CVPR Workshops",
+        "IEEE Workshop/Winter Conference on Applications of Computer Vision": "WACV",
+        "Findings of the Association for Computational Linguistics: EMNLP (Findings of EMNLP)": "EMNLP Findings",
+        "International Conference on Computer Vision Theory and Applications": "International Conference on Computer Vision Theory and Applications",
+        "IEEE-RAS International Conference on Humanoid Robots (Humanoids)": "Humanoids",
+        "Angewandte Chemie International Edition": "Angewandte Chemie",
+        "arXiv.org": "arXiv", "Figshare": "", "": "",
+    }.items():
+        assert venue_name(raw) == name
+    assert merge_spellings(["Inorganic Chemistry", "Inorganic chemistry", "Inorganic Chemistry"]) == ["Inorganic Chemistry"] * 3
+
+
+def test_conference_year_is_the_year_it_took_place():
+    from relwork.venues import conference_year
+    assert conference_year("CoRL", 2025, "2024-06-13") == 2024  # proceedings dated January 2025
+    assert conference_year("CoRL", 2025, "2025-03-17") == 2025
+    assert conference_year("ECCV", 2023, "2022-07-01") == 2022
+    assert conference_year("ICCV", 2026, "2026-03-01") == 2026  # cannot precede the paper itself
+    assert conference_year("CVPR", 2026, "2025-11-20") == 2026
+    assert conference_year("CoRL", 2025, "") == 2025
+    assert conference_year("CoRL", 2023, "2022-12-08") == 2022  # held in December that year
+
+
+def test_place_in_year_orders_conferences_and_months():
+    from relwork.venues import place_in_year
+    order = [place_in_year(v, 2025, "2024-12-01") for v in ("WACV", "ICLR", "ICRA", "CVPR", "ICML", "CoRL", "ICCV", "NeurIPS")]
+    assert order == sorted(order) and None not in order
+    assert place_in_year("CVPR Workshops", 2025, "") == place_in_year("CVPR", 2025, "")
+    assert place_in_year("ECCV", 2018, "2018-03-01") is not None  # before the table starts
+    assert place_in_year("Nature Catalysis", 2025, "2025-03-11") == round(2.5 / 12, 4)
+    assert place_in_year("RA-L", 2026, "2025-09-01") is None

@@ -19,22 +19,7 @@ from relwork.graph import Graph, S2Client
 from relwork.llm import LLM
 from relwork.openalex import OpenAlexClient
 from relwork.scholar import Scholar, norm_title
-
-SHORT_VENUES = [
-    ("CVPR", r"computer vision and pattern recognition|\bcvpr"),
-    ("ICCV", r"international conference on computer vision|\biccv"),
-    ("ECCV", r"european conference on computer vision|\beccv"),
-    ("NeurIPS", r"neural information processing|neurips"),
-    ("ICLR", r"learning representations|\biclr"),
-    ("ICML", r"international conference on machine learning|\bicml"),
-    ("AAAI", r"\baaai"),
-    ("ACL", r"association for computational linguistics|\bacl\b"),
-    ("EMNLP", r"empirical methods in natural language|emnlp"),
-    ("WACV", r"\bwacv|winter conference on applications"),
-    ("ICRA", r"\bicra|robotics and automation"),
-    ("CoRL", r"conference on robot learning|\bcorl"),
-    ("TPAMI", r"pattern analysis and machine intelligence"),
-]
+from relwork.venues import short_venue
 
 AFFIL_SYSTEM = """Extract the author affiliations from the first page(s) of a paper.
 Return institution names only (university, company, lab), in short canonical English form
@@ -46,14 +31,6 @@ class Affiliations(BaseModel):
     affiliations: list[str] = Field(description="Institution names in author order")
 
 
-def _short_venue(raw: str) -> str:
-    low = raw.lower()
-    for short, pat in SHORT_VENUES:
-        if re.search(pat, low):
-            return short + (" Findings" if "findings" in low else "")
-    return ""
-
-
 def _bib_meta(bib: dict | None, node_venue: str, pub: str, arxiv_id: str,
               hit: tuple[str, int, str] | None) -> tuple[str, int | None, list[str], str, str, str, str]:
     bib = bib or {}
@@ -63,7 +40,7 @@ def _bib_meta(bib: dict | None, node_venue: str, pub: str, arxiv_id: str,
     journal_name = journal.get("name") or "" if isinstance(journal, dict) else str(journal)
     raw_venue = journal_name or bib.get("venue") or node_venue or ""
     venue = (hit[0].replace("NEURIPS", "NeurIPS") if hit else
-             _short_venue(raw_venue) or raw_venue or ("arXiv" if arxiv_id else ""))
+             short_venue(raw_venue) or raw_venue or ("arXiv" if arxiv_id else ""))
     year = hit[1] if hit else bib.get("year") or (int(pub[:4]) if pub[:4].isdigit() else None)
     authors = [a["name"] for a in bib.get("authors") or [] if a.get("name")]
     doi = (ext.get("DOI") or "").removeprefix("https://doi.org/")
@@ -116,7 +93,7 @@ def _choose_venue(bibs: list[tuple[str, dict | None]], node_venue: str, arxiv_id
     if node_venue and not re.match(r"(?i)^arxiv\b", node_venue):
         options.append(("graph", node_venue))
     for source, name in options:
-        short = _short_venue(name)
+        short = short_venue(name)
         if short:
             return short, source
     if options:

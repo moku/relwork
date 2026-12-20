@@ -24,6 +24,7 @@ from pathlib import Path
 import yaml
 from loguru import logger
 
+from relwork.dedupe import merge_duplicates
 from relwork.enrich import enrich
 from relwork.export import export
 from relwork.graph import Graph, crawl, write_report
@@ -34,7 +35,7 @@ from relwork.refs import complete_refs
 from relwork.seed import build_facets, build_seed
 from relwork.timeline import write_timeline
 
-RUNS_DIR = Path(__file__).resolve().parent.parent / "runs"
+RUNS_DIR = Path(os.environ.get("RELWORK_RUNS_DIR") or Path(__file__).resolve().parent.parent / "runs")
 
 CONTEXT_TEMPLATE = """# 연구 맥락
 
@@ -154,6 +155,7 @@ def main() -> None:
         LLM()  # loads .env into os.environ
         asyncio.run(enrich(RUNS_DIR / args.run))
         asyncio.run(complete_refs(RUNS_DIR / args.run))
+        merge_duplicates(Graph(RUNS_DIR / args.run / "graph.sqlite"))  # last: it compares authors and reference lists
     elif args.cmd == "refs":
         LLM()  # loads .env into os.environ
         asyncio.run(complete_refs(RUNS_DIR / args.run))
