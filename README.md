@@ -25,6 +25,17 @@ cp .env.example .env   # set RELWORK_LLM_BASE_URL and one citation-source key
 
 **You need a citation-source key in practice.** Semantic Scholar is the default for its better coverage and citing sentences, but it rate-limits hard without a key. If it stays down for about 4 minutes before the first node exists and `RELWORK_OPENALEX_API_KEY` is set, the crawl starts on OpenAlex instead. A graph keeps its source once it has nodes, because paper ids differ between sources.
 
+### Getting the keys
+
+Both are free. Put them in `.env` (git-ignored; `chmod 600 .env`), one `NAME=value` per line.
+
+| Source | Where | Variable | Good to know |
+|---|---|---|---|
+| Semantic Scholar | [Request form](https://www.semanticscholar.org/product/api#api-key-form); the key comes by email | `RELWORK_S2_API_KEY` | 1 request per second with a new key. A request can be declined; then use OpenAlex. |
+| OpenAlex | [Sign up](https://openalex.org/signup), verify your email, copy the key from [Settings](https://openalex.org/settings/api-key) | `RELWORK_OPENALEX_API_KEY` | $1 of free use a day. When it runs out the crawl stops with `openalex daily budget exhausted`; run the same command after the daily refill and it resumes from its cache. |
+
+With only an OpenAlex key, add `--source openalex` to the first `crawl` to skip the wait for Semantic Scholar. With both keys, `crawl` uses Semantic Scholar, and `enrich` and `perf` also use OpenAlex for authors, DOIs and PDF links.
+
 ## Usage
 
 ```bash
